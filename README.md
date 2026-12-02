@@ -4,6 +4,9 @@ Base NTP vs Standard MTP (k=2), GPT-2 small (124M) fine-tuned on WikiText-2-raw.
 Both models use the same data splits, tokenizer, starting point (pretrained `gpt2`),
 step budget and evaluation code.
 
+## Paper
+Phase 1 draft research paper: [`paper/Phase1_Draft_Paper.pdf`](paper/Phase1_Draft_Paper.pdf) (Word source: [`paper/Phase1_Draft_Paper.docx`](paper/Phase1_Draft_Paper.docx)).
+
 ## Repository layout
 ```
 src/data.py       data pipeline (official WikiText-2 splits, GPT-2 BPE, 256-token blocks)
@@ -13,6 +16,7 @@ src/evaluate.py   one shared evaluation routine for every model (head 1 metrics)
 src/compare.py    builds results/comparison.md from all runs
 tests/test_mtp.py unit tests: shifted targets, masking, loss weights, gradient flow
 run.ipynb         the Colab notebook used for the reported runs
+paper/            Phase 1 draft paper (PDF + Word source)
 results/          config, training log and final metrics for every run (seeds 0, 1, 2)
 ```
 
