@@ -1,42 +1,69 @@
-# MTP on GPT-2 (AIE417 Phase 1)
+# MTP on GPT-2 (AIE417)
 
-Base NTP vs Standard MTP (k=2), GPT-2 small (124M) fine-tuned on WikiText-2-raw.
-Both models use the same data splits, tokenizer, starting point (pretrained `gpt2`),
-step budget and evaluation code.
+Multi-Token Prediction (MTP) on GPT-2 small (124M), fine-tuned on WikiText-2-raw.
+Three models are compared under the same data splits, tokenizer, starting point
+(pretrained `gpt2`), step budget and evaluation code:
+
+| Model | `--head` | What the extra head does |
+|---|---|---|
+| Base NTP | (k=1) | no extra head, plain next-token prediction |
+| Standard MTP | `parallel` | residual MLP on the shared hidden state predicts x(t+2) |
+| **Improved MTP** | `sequential` | DeepSeek-V3 style module: [LN(h_t) ; LN(E(x(t+1)))] -> projection -> one causal Transformer block -> predicts x(t+2) |
+| Ablation A | `sequential_nocond` | same module and parameter count, but the x(t+1) input is replaced by zeros |
 
 ## Paper
-Phase 1 draft research paper: [`paper/Phase1_Draft_Paper.pdf`](paper/Phase1_Draft_Paper.pdf) (Word source: [`paper/Phase1_Draft_Paper.docx`](paper/Phase1_Draft_Paper.docx)).
+Phase 1 draft research paper: [`paper/Phase1_Draft_Paper.pdf`](paper/Phase1_Draft_Paper.pdf)
+(Word source: [`paper/Phase1_Draft_Paper.docx`](paper/Phase1_Draft_Paper.docx)).
 
 ## Repository layout
 ```
-src/data.py       data pipeline (official WikiText-2 splits, GPT-2 BPE, 256-token blocks)
-src/mtp.py        MTP model wrapper + weighted, shifted, masked cross-entropy loss
-src/train.py      training script (k=1 is Base NTP, k>=2 is Standard MTP)
-src/evaluate.py   one shared evaluation routine for every model (head 1 metrics)
-src/compare.py    builds results/comparison.md from all runs
-tests/test_mtp.py unit tests: shifted targets, masking, loss weights, gradient flow
-run.ipynb         the Colab notebook used for the reported runs
-paper/            Phase 1 draft paper (PDF + Word source)
-results/          config, training log and final metrics for every run (seeds 0, 1, 2)
+src/data.py         data pipeline (official WikiText-2 splits, GPT-2 BPE, 256-token blocks)
+src/mtp.py          MTP model (parallel / sequential / sequential_nocond heads) + weighted,
+                    shifted, masked cross-entropy loss
+src/train.py        training script (same script and budget for every model)
+src/evaluate.py     one shared evaluation routine: head-1 loss / PPL / top-1 for every model,
+                    plus per-head loss and top-1 (head2_top1 = Phase 2 target metric)
+src/compare.py      builds comparison.md (per run, and mean ± std per model)
+tests/test_mtp.py   unit tests: shifting, masking, weights, gradient flow, head-1 independence,
+                    and for the sequential head: no future leakage, uses x(t+1),
+                    parameter-matched control
+run.ipynb           Phase 1 Colab notebook
+phase2_runs.ipynb   Phase 2 Colab notebook: tests + all Phase 2 runs, resumable, saves to Drive
+paper/              draft paper (PDF + Word source)
+results/phase1/     config, training log and metrics for every Phase 1 run (seeds 0, 1, 2)
+results/phase2/     Phase 2 runs (added after the Colab runs finish)
 ```
 
 ## Reproduce (Colab T4)
-The default arguments are the exact settings of the reported runs
-(batch 16, no gradient accumulation, eval batch 16, 1500 steps, lr 5e-5).
+Open `phase2_runs.ipynb` in Colab with a T4 GPU and run all cells, or by hand:
 ```
 pip install -r requirements.txt
 pytest -q
 for s in 0 1 2; do
-  python -m src.train --name ntp  --k 1 --seed $s
-  python -m src.train --name mtp2 --k 2 --weights 1.0 0.5 --seed $s
+  python -m src.train --name ntp     --k 1 --seed $s
+  python -m src.train --name mtp2    --k 2 --weights 1.0 0.5 --head parallel          --seed $s
+  python -m src.train --name seqmtp2 --k 2 --weights 1.0 0.5 --head sequential        --seed $s
+  python -m src.train --name nocond2 --k 2 --weights 1.0 0.5 --head sequential_nocond --seed $s
 done
+python -m src.train --name seqmtp2_w025 --k 2 --weights 1.0 0.25 --head sequential --seed 0
+python -m src.train --name seqmtp2_w1   --k 2 --weights 1.0 1.0  --head sequential --seed 0
 python -m src.compare results
 ```
-Reported table: mean ± std over seeds 0, 1, 2 (see `results/comparison.md`).
-Model checkpoints (`model.pt`) are not stored in the repo because of their size.
+The default arguments are the exact settings of all reported runs (batch 16, no gradient
+accumulation, eval batch 16, 1500 steps, lr 5e-5, 100 warmup steps, fp16 autocast).
+Every run saves its config (including Python / torch / transformers / datasets versions),
+training log and final metrics. Model checkpoints (`model.pt`) are not stored in the repo
+because of their size.
 
-## Design
+## Design notes
 - Head i at position t predicts token t+i; head 1 = original tied lm_head (k=1 is exactly NTP).
-- Extra heads: residual MLP on the shared hidden state + tied unembedding.
-- Loss = sum_i w_i * CE_i (default w = [1, 0.5]); evaluation uses head 1 only.
-- Code: MTP idea from Gloeckle et al. 2024 (reimplemented by us, original code).
+- Loss = sum_i w_i * CE_i (default w = [1, 0.5]). Main metrics always use head 1 only.
+- The sequential head is given the true x(t+1) during training and evaluation (teacher
+  forcing), as in DeepSeek-V3; it never sees x(t+2) or later (checked by a unit test).
+- Its Transformer block is our own small causal block (not transformers' `GPT2Block`), so it
+  does not depend on internals of a specific transformers version.
+
+## Code provenance
+MTP idea from Gloeckle et al. 2024; sequential MTP module idea from DeepSeek-V3 (2024).
+All code in `src/` and `tests/` is our own, written with AI assistance (Claude, Anthropic).
+GPT-2 model and tokenizer: Hugging Face Transformers. Dataset: Hugging Face Datasets.

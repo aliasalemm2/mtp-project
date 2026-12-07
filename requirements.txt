@@ -1,5 +1,7 @@
-torch
-transformers==4.44.2
-datasets
+# Versions used for the reported runs (Colab T4, Python 3.13).
+# torch is already installed on Colab; we do not force-reinstall it there.
+torch>=2.1            # reported runs: 2.14.1+cu130
+transformers==5.22.1
+datasets              # exact version is saved in every run's config.json
 numpy
 pytest
