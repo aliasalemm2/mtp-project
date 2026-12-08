@@ -5,6 +5,7 @@ import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 d = sys.argv[1] if len(sys.argv) > 1 else "results/bonus"
+os.makedirs(d, exist_ok=True)
 runs = [json.load(open(f)) for f in sorted(glob.glob(os.path.join(d, "*.json")))]
 order = {"gpt2": 0, "gpt2-medium": 1, "gpt2-large": 2}
 runs.sort(key=lambda r: (order.get(r["config"]["target"], 9), r["config"]["dtype"]))
