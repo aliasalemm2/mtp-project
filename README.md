@@ -11,6 +11,18 @@ Three models are compared under the same data splits, tokenizer, starting point
 | **Improved MTP** | `sequential` | DeepSeek-V3 style module: [LN(h_t) ; LN(E(x(t+1)))] -> projection -> one causal Transformer block -> predicts x(t+2) |
 | Ablation A | `sequential_nocond` | same module and parameter count, but the x(t+1) input is replaced by zeros |
 
+## Phase 2 results (validation, mean ± std over 3 seeds)
+
+| Model | Main-head PPL ↓ | Main top-1 % | Head-2 top-1 % (target) | Train s | Peak MB | Params M |
+|---|---|---|---|---|---|---|
+| Base NTP | 24.58 ± 0.02 | 41.27 | n/a | 729 | 7694 | 124.44 |
+| Standard MTP | 26.18 ± 0.01 | 40.69 | 18.59 ± 0.04 | 908 | 9312 | 125.62 |
+| **Improved MTP** | **24.74 ± 0.03** | 41.20 | **25.51 ± 0.02** | 936 | 9540 | 132.71 |
+| Ablation A (no x(t+1)) | 24.89 ± 0.02 | 41.17 | 18.64 ± 0.02 | 933 | 9526 | 132.71 |
+
+Full tables (incl. test set and Ablation B loss weights): [`results/phase2/comparison.md`](results/phase2/comparison.md).
+Seed-2 runs ran in a second Colab session on a faster T4 host, so compare training times within a seed.
+
 ## Paper
 Phase 1 draft research paper: [`paper/Phase1_Draft_Paper.pdf`](paper/Phase1_Draft_Paper.pdf)
 (Word source: [`paper/Phase1_Draft_Paper.docx`](paper/Phase1_Draft_Paper.docx)).
@@ -31,7 +43,8 @@ run.ipynb           Phase 1 Colab notebook
 phase2_runs.ipynb   Phase 2 Colab notebook: tests + all Phase 2 runs, resumable, saves to Drive
 paper/              draft paper (PDF + Word source)
 results/phase1/     config, training log and metrics for every Phase 1 run (seeds 0, 1, 2)
-results/phase2/     Phase 2 runs (added after the Colab runs finish)
+results/phase2/     Phase 2 runs (14 runs) + comparison.md + figures/
+scripts/make_figures.py   builds the Phase 2 figures from the result files
 ```
 
 ## Reproduce (Colab T4)

@@ -1,0 +1,30 @@
+{
+  "name": "seqmtp2_w1",
+  "k": 2,
+  "weights": [
+    1.0,
+    1.0
+  ],
+  "head": "sequential",
+  "model": "gpt2",
+  "block_size": 256,
+  "batch_size": 16,
+  "accum": 1,
+  "eval_batch_size": 16,
+  "max_steps": 1500,
+  "lr": 5e-05,
+  "warmup": 100,
+  "eval_every": 250,
+  "seed": 0,
+  "out": "/content/drive/MyDrive/mtp_phase2/results",
+  "no_ckpt": true,
+  "skip_done": true,
+  "device": "cuda",
+  "gpu": "Tesla T4",
+  "versions": {
+    "python": "3.13.16",
+    "torch": "2.14.1+cu130",
+    "transformers": "5.22.1",
+    "datasets": "5.0.1"
+  }
+}
