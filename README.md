@@ -21,7 +21,7 @@ Three models are compared under the same data splits, tokenizer, starting point
 | Ablation A (no x(t+1)) | 24.89 ± 0.02 | 41.17 | 18.64 ± 0.02 | 933 | 9526 | 132.71 |
 
 Full tables (incl. test set and Ablation B loss weights): [`results/phase2/comparison.md`](results/phase2/comparison.md).
-Seed-2 runs ran in a second Colab session on a faster T4 host, so compare training times within a seed.
+The seed-2 MTP runs and Ablation B ran in a second Colab session whose T4 was about 10% faster (about 860 s instead of about 960 s), so compare training times within a seed.
 
 ## Paper
 Phase 1 draft research paper: [`paper/Phase1_Draft_Paper.pdf`](paper/Phase1_Draft_Paper.pdf)
