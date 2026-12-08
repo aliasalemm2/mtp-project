@@ -1,0 +1,520 @@
+% AIE417/AIE418 Final Project - Phase 2 research paper
+% IEEE conference format. Compile with pdflatex (Overleaf: upload this folder).
+\documentclass[conference]{IEEEtran}
+
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cite}
+
+\newcommand{\ppl}{\mathrm{PPL}}
+
+\begin{document}
+
+\title{Sequential Multi-Token Prediction Heads for GPT-2:\\
+A Controlled Study on WikiText-2}
+
+\author{\IEEEauthorblockN{AIE417 Team: [Member 1], [Member 2], [Member 3], [Member 4]}
+\IEEEauthorblockA{AIE417 / AIE418 Selected Topics in AI, Final Project\\
+Code and results: \url{https://github.com/aliasalemm2/mtp-project}}}
+
+\maketitle
+
+\begin{abstract}
+Multi-token prediction (MTP) trains a language model to predict several future
+tokens at each position. We implement MTP on GPT-2 small (124M parameters) and
+compare it with next-token prediction (NTP) under an identical budget on
+WikiText-2. A standard parallel +2 head, which predicts the token two steps ahead
+from the shared hidden state only, raises main-head validation perplexity from
+24.58 to 26.18 and reaches only 18.6\% top-1 accuracy on the +2 token. We then
+replace it with a sequential head in the style of DeepSeek-V3: the head also
+receives the embedding of the intervening token and passes it through one causal
+Transformer block. Over three seeds, the sequential head raises +2 top-1 accuracy
+to 25.5\% (+6.9 points) and brings main-head perplexity back to 24.74, close to
+NTP, for about 3\% more training time and 2.4\% more memory than standard MTP.
+A parameter-matched control without the token input stays at 18.6\%, which shows
+that the +2 gain comes from the conditioning and not from the extra 7M parameters.
+A loss-weight ablation shows a clear trade-off between +2 accuracy and main-head
+perplexity.
+\end{abstract}
+
+\begin{IEEEkeywords}
+multi-token prediction, language modeling, GPT-2, auxiliary objectives, ablation study
+\end{IEEEkeywords}
+
+%======================================================================
+\section{Introduction}
+%======================================================================
+Autoregressive language models are trained with next-token prediction (NTP): at
+each position $t$ the model predicts $x_{t+1}$ from $x_{\le t}$. Gloeckle et
+al.~\cite{gloeckle2024} proposed multi-token prediction (MTP), where $k$ output
+heads on a shared trunk predict $x_{t+1},\dots,x_{t+k}$ at the same time. They
+report better sample efficiency for large models and faster inference when the
+extra heads are used to draft tokens. They also report that the benefit grows
+with model size and can be negative for small models.
+
+In the first phase of this project we implemented MTP with $k=2$ on GPT-2
+small~\cite{radford2019} and confirmed that, at this scale, a standard parallel
++2 head hurts the main next-token head. In this paper we study one targeted
+improvement to how the extra head is built. Following the MTP module of
+DeepSeek-V3~\cite{deepseek2024}, the +2 head is made \emph{sequential}: it is
+conditioned on the embedding of the token $x_{t+1}$ and uses its own causal
+Transformer block. Our hypothesis, stated before the experiments, was that this
+raises the accuracy of the +2 prediction, because the head no longer has to
+guess $x_{t+2}$ without knowing $x_{t+1}$.
+
+We answer three research questions under one fixed training budget:
+\begin{itemize}
+\item \textbf{RQ1:} Does a sequential +2 head predict $x_{t+2}$ more accurately
+than a parallel +2 head?
+\item \textbf{RQ2:} Is any gain caused by conditioning on $x_{t+1}$, or only by
+the extra parameters of the new head?
+\item \textbf{RQ3:} What does the new head cost in main-head quality, training
+time and memory, and how does the +2 loss weight change this balance?
+\end{itemize}
+
+Our contributions are:
+\begin{itemize}
+\item a reproducible NTP and MTP pipeline on GPT-2 small with 16 unit tests for
+target shifting, masking, loss weights, gradient flow and causality;
+\item a controlled comparison of Base NTP, Standard MTP and Improved (sequential)
+MTP under the same data, tokenizer, starting point, step budget, evaluation code
+and GPU, with three seeds;
+\item two ablations: a parameter-matched control that removes the token input, and
+a sweep of the +2 loss weight;
+\item an honest analysis of where the gain comes from and of its cost.
+\end{itemize}
+
+%======================================================================
+\section{Related Work}
+%======================================================================
+\textbf{Predicting several future tokens.} ProphetNet~\cite{qi2020} trains a
+sequence-to-sequence model to predict the next $n$ tokens to plan ahead.
+Gloeckle et al.~\cite{gloeckle2024} apply the same idea to decoder-only language
+models with $n$ independent output heads on a shared trunk. Their heads are
+\emph{parallel}: each head sees only the trunk output at position $t$.
+
+\textbf{Sequential MTP modules.} DeepSeek-V3~\cite{deepseek2024} uses an MTP
+objective with sequential modules. Each module combines the previous depth's
+representation with the embedding of the next known token through a projection,
+applies one Transformer block, and shares the embedding and output head with the
+main model, so the full causal chain is kept at every depth. Our improvement is
+a small-scale adaptation of this design to GPT-2.
+
+\textbf{Extra heads for faster decoding.} Blockwise parallel
+decoding~\cite{stern2018} and Medusa~\cite{cai2024} add heads that propose
+several future tokens which the base model then verifies in one forward pass.
+Speculative decoding~\cite{leviathan2023} uses a smaller draft model for the same
+purpose, and EAGLE~\cite{li2024eagle} drafts at the feature level while also
+feeding the sampled token, which is close in spirit to conditioning the +2 head
+on $x_{t+1}$. In this work we measure prediction quality and training cost, not
+decoding speed.
+
+%======================================================================
+\section{Method}
+%======================================================================
+\subsection{Notation and Base NTP}
+Let $h_t\in\mathbb{R}^d$ be the final hidden state of the GPT-2 trunk at position
+$t$ ($d=768$), $E$ the token embedding and $W_U=E^\top$ the tied unembedding.
+Base NTP uses one head, $p_1(\cdot\mid x_{\le t})=\mathrm{softmax}(W_U h_t)$,
+trained with cross-entropy (CE) against $x_{t+1}$.
+
+\subsection{Multi-token objective}
+Head $i$ at position $t$ predicts $x_{t+i}$. With logits $\ell^{(i)}_t$ the loss is
+\begin{equation}
+\mathcal{L}=\sum_{i=1}^{k} w_i\,\frac{1}{|V_i|}\sum_{t\in V_i}
+\mathrm{CE}\big(\ell^{(i)}_t,\;x_{t+i}\big),
+\end{equation}
+where $V_i$ is the set of positions whose target $x_{t+i}$ exists and is not
+masked. For a block of length $T$ this drops the last $i$ predictions and the
+first $i$ labels. We use $k=2$ and $w=(1.0,\,0.5)$. Head~1 is always the original
+GPT-2 head, so $k=1$ is exactly NTP, and all main metrics use head~1 only.
+
+\subsection{Standard MTP: parallel head}
+The +2 head is a residual MLP on the shared state,
+$\ell^{(2)}_t=W_U\big(h_t+W_2\,\mathrm{GELU}(W_1\,\mathrm{LN}(h_t))\big)$,
+which adds 1.18M parameters. It must predict $x_{t+2}$ without knowing
+$x_{t+1}$, so it has to spread probability over all likely continuations.
+
+\subsection{Improved MTP: sequential head}
+The sequential head receives the true $x_{t+1}$ (teacher forcing) and keeps
+causality through its own block:
+\begin{align}
+z_t &= M\,\big[\mathrm{LN}(h_t)\,;\,\mathrm{LN}(E(x_{t+1}))\big],
+\quad M\in\mathbb{R}^{d\times 2d},\\
+\ell^{(2)}_t &= W_U\,\mathrm{LN}\big(\mathrm{TRM}(z_{\le t})\big),
+\end{align}
+where TRM is one pre-LayerNorm causal Transformer block (12 heads, MLP width
+$4d$). We use LayerNorm instead of the RMSNorm of~\cite{deepseek2024} to match
+GPT-2. The embedding and output head are shared with the trunk, so the module adds
+8.27M parameters. At position $t$ the head uses tokens up to $x_{t+1}$ and never
+sees $x_{t+2}$ or later. Head~1 and its loss are unchanged.
+
+Table~\ref{tab:params} breaks down the parameters each extra head adds.
+
+\begin{table}[t]
+\caption{Parameters added on top of GPT-2 small (124.44M)}
+\label{tab:params}
+\centering
+\footnotesize
+\begin{tabular}{@{}llr@{}}
+\toprule
+Head & Component & Parameters\\
+\midrule
+\multirow{2}{*}{Parallel (Standard MTP)} & two $d\times d$ linear layers & 1,181,184\\
+ & LayerNorm & 1,536\\
+\midrule
+\multirow{4}{*}{Sequential (ours)} & projection $M$ ($d\times 2d$) & 1,179,648\\
+ & Transformer block & 7,087,872\\
+ & three LayerNorms & 4,608\\
+ & \textbf{total} & \textbf{8,272,128}\\
+\midrule
+Ablation A & identical to sequential & 8,272,128\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Parameter-matched control (Ablation A)}
+To separate the effect of conditioning from the effect of extra capacity, the
+control uses the identical module and parameter count, but replaces
+$\mathrm{LN}(E(x_{t+1}))$ by zeros. It therefore has the separate block but no
+information about $x_{t+1}$.
+
+\subsection{Implementation and tests}
+All code is our own PyTorch code on top of Hugging Face Transformers. The block
+is written directly (not taken from the library) so it does not depend on library
+internals. Sixteen unit tests run on a tiny random GPT-2 before every training
+session. They check that: perfect logits at the correct offset give near-zero loss
+and a wrong offset gives a large loss; $k=1$ equals standard CE; masked targets
+are excluded; weights are applied as $\sum_i w_i\mathcal{L}_i$; every parameter
+receives a finite gradient; head~1 is unaffected by the extra head; the
+sequential head never leaks future tokens (changing $x_j$ leaves head $i$ unchanged
+at every $t\le j-i$, for $k=2$ and $k=3$); the improved head does depend on
+$x_{t+1}$ while the control does not; and the control has exactly the same
+parameter count.
+
+%======================================================================
+\section{Experiments}
+%======================================================================
+\subsection{Setup}
+Table~\ref{tab:setup} lists the shared setup. Every model starts from the same
+pretrained GPT-2 small, uses the official WikiText-2-raw~\cite{merity2016}
+train/validation/test splits (about 2.4M training tokens), and is trained for
+the same 1500 steps. One evaluation function computes all metrics for all models.
+
+\begin{table}[t]
+\caption{Shared experimental setup}
+\label{tab:setup}
+\centering
+\footnotesize
+\begin{tabular}{@{}p{0.27\columnwidth}p{0.66\columnwidth}@{}}
+\toprule
+Item & Choice\\
+\midrule
+Backbone & GPT-2 small (124M), pretrained \texttt{gpt2}\\
+Data & WikiText-2-raw, official splits; GPT-2 BPE; non-overlapping 256-token blocks\\
+Budget & 1500 steps, batch 16, AdamW, lr $5\!\times\!10^{-5}$, 100 warm-up steps,
+linear decay, grad-clip 1.0, fp16 autocast\\
+Seeds & 0, 1, 2 (mean $\pm$ std); Ablation B: seed 0\\
+Hardware & One NVIDIA T4 (16 GB), Google Colab\\
+Main metrics & Head-1 loss, perplexity, top-1 accuracy (val, test)\\
+Target metric & Head-2 top-1 accuracy on $x_{t+2}$ (teacher forcing)\\
+Cost metrics & Training time, peak GPU memory, parameters\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Evaluation protocol}
+For head $i$, loss and accuracy are averaged over all valid positions of all
+validation (or test) blocks:
+\begin{equation}
+\ppl=\exp\Big(\tfrac{1}{N}\textstyle\sum_{t}-\log p_1(x_{t+1}\mid x_{\le t})\Big),
+\end{equation}
+and top-1 accuracy is the fraction of positions where $\arg\max\ell^{(i)}_t$
+equals $x_{t+i}$. Perplexity and main top-1 always use head~1, so every model is
+measured on the same task by the same code. The target metric is head-2 top-1
+accuracy. For the sequential head it is measured with the true $x_{t+1}$ as input
+(teacher forcing), exactly as in training; the parallel head and Ablation~A never
+see $x_{t+1}$. Validation metrics are also logged every 250 steps. Training time
+covers optimizer steps only (evaluation excluded), and peak memory is the largest
+allocated GPU memory reported by PyTorch.
+
+\subsection{Runs}
+We trained 14 runs: Base NTP, Standard MTP, Improved MTP and Ablation~A with three
+seeds each, plus Improved MTP with $w_2=0.25$ and $w_2=1.0$ (seed~0). The target
+metric and the hypothesis were fixed in our Phase~1 proposal before any Phase~2
+run. All runs are reported, including the configuration that loses on main-head
+perplexity (Standard MTP). Raw logs, configs and per-run results are in the
+repository.
+
+\subsection{Timing note}
+Runs were spread over two Colab sessions. The second session's T4 was about 10\%
+faster, so we report training time as the mean of seeds 0 and 1, which ran in the
+same session for every model. Peak memory differed by at most 1 MB across sessions.
+
+%======================================================================
+\section{Results}
+%======================================================================
+Table~\ref{tab:main} gives the main comparison and Fig.~\ref{fig:curves} shows
+validation perplexity during training.
+
+\begin{table*}[t]
+\caption{Main results (mean $\pm$ std over seeds 0, 1, 2). PPL and top-1 use head 1;
+head-2 top-1 is the target metric. Time: mean of seeds 0 and 1.}
+\label{tab:main}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+& \multicolumn{3}{c}{Validation} & \multicolumn{3}{c}{Test} & \multicolumn{3}{c}{Cost}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(l){8-10}
+Model & PPL $\downarrow$ & Top-1 (\%) & Head-2 top-1 (\%) $\uparrow$ &
+PPL $\downarrow$ & Top-1 (\%) & Head-2 top-1 (\%) $\uparrow$ &
+Time (s) & Memory (MB) & Params (M)\\
+\midrule
+Base NTP & \textbf{24.58 $\pm$ 0.02} & \textbf{41.27 $\pm$ 0.01} & -- &
+\textbf{24.17 $\pm$ 0.02} & \textbf{41.57 $\pm$ 0.01} & -- & 728 & 7694 & 124.44\\
+Standard MTP & 26.18 $\pm$ 0.01 & 40.69 $\pm$ 0.00 & 18.59 $\pm$ 0.04 &
+25.74 $\pm$ 0.01 & 40.98 $\pm$ 0.00 & 18.46 $\pm$ 0.02 & 946 & 9312 & 125.62\\
+Improved MTP (ours) & 24.74 $\pm$ 0.03 & 41.20 $\pm$ 0.02 & \textbf{25.51 $\pm$ 0.02} &
+24.31 $\pm$ 0.02 & 41.47 $\pm$ 0.01 & \textbf{25.22 $\pm$ 0.05} & 973 & 9540 & 132.71\\
+\midrule
+Ablation A (no $x_{t+1}$) & 24.89 $\pm$ 0.02 & 41.17 $\pm$ 0.01 & 18.64 $\pm$ 0.02 &
+24.45 $\pm$ 0.01 & 41.43 $\pm$ 0.01 & 18.44 $\pm$ 0.03 & 971 & 9526 & 132.71\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/val_ppl_curves.png}
+\caption{Main-head validation perplexity during training (mean of 3 seeds). The
+parallel +2 head (Standard MTP) slows down the main head; both models with a
+separate Transformer block stay close to Base NTP.}
+\label{fig:curves}
+\end{figure}
+
+\textbf{Target metric.} The sequential head raises +2 top-1 accuracy from 18.59\%
+to 25.51\% on validation (+6.92 points, 37\% relative) and from 18.46\% to
+25.22\% on test. Its +2 validation loss drops from 5.40 to 4.94. The seed spread is
+at most 0.05 points, more than a hundred times smaller than the gain, so the
+hypothesis is supported.
+
+\textbf{Training dynamics.} Fig.~\ref{fig:h2curve} shows that the gap on the target
+metric appears early and stays: after 250 steps the sequential head is already at
+18.9\%, above the final accuracy of the parallel head (18.6\%), and it keeps
+improving to 25.5\%. The parallel head and Ablation~A follow almost the
+same curve throughout.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/head2_curves.png}
+\caption{Head-2 top-1 accuracy on validation during training (mean of 3 seeds).
+The parallel head and the no-conditioning control overlap.}
+\label{fig:h2curve}
+\end{figure}
+
+\textbf{Reliability across seeds.} Table~\ref{tab:seeds} lists every seed. The
+ranking of the four models is the same for every seed on both the main head and
+the target metric, and the largest spread inside one model (0.06 perplexity
+points) is small compared with the differences between models. The spread is
+small because all seeds start from the same pretrained weights; only the data
+order and the new-head initialisation change.
+
+\begin{table}[t]
+\caption{Per-seed validation results}
+\label{tab:seeds}
+\centering
+\footnotesize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+& \multicolumn{3}{c}{Main PPL} & \multicolumn{3}{c}{Head-2 top-1 (\%)}\\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+Model & s0 & s1 & s2 & s0 & s1 & s2\\
+\midrule
+Base NTP & 24.59 & 24.57 & 24.56 & -- & -- & --\\
+Standard MTP & 26.18 & 26.19 & 26.18 & 18.62 & 18.55 & 18.59\\
+Improved MTP & 24.78 & 24.72 & 24.74 & 25.53 & 25.50 & 25.50\\
+Ablation A & 24.92 & 24.88 & 24.88 & 18.66 & 18.64 & 18.62\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Main head.} Standard MTP costs 1.60 perplexity points on validation
+(26.18 vs 24.58) and 0.58 top-1 points. Improved MTP recovers most of this loss:
+its perplexity is 24.74, only 0.17 above NTP, which closes about 90\% of the gap. The
+same holds on test (24.31 vs 24.17 for NTP and 25.74 for Standard MTP). Base NTP
+is still the best model on the main head, so the improvement does not beat NTP on
+perplexity; we did not claim that it would.
+
+\textbf{Cost.} Compared with Standard MTP, the improved head adds 7.1M
+parameters, about 3\% training time (973 s vs 946 s) and 2.4\% peak memory
+(9540 MB vs 9312 MB). Most of the cost of MTP is likely the second full-vocabulary
+logits tensor, which both MTP variants share; compared with NTP the two MTP variants cost 30 to 34\% more time and 21 to 24\% more memory.
+
+%======================================================================
+\section{Ablations}
+%======================================================================
+\subsection{Ablation A: is it the conditioning or the extra parameters?}
+Ablation~A has exactly the same module and parameter count as Improved MTP, but no
+access to $x_{t+1}$. Its +2 accuracy is 18.64\%, the same as Standard MTP
+(18.59\%) and 6.9 points below Improved MTP (Table~\ref{tab:main},
+Fig.~\ref{fig:h2}). Its +2 loss (5.68) is even worse than that of the parallel
+head. Therefore the +2 gain comes from conditioning on $x_{t+1}$, not from the
+extra capacity.
+
+The main-head picture is different. Ablation~A also brings perplexity down to
+24.89, recovering about 80\% of the gap left by Standard MTP. So most of the main-head
+recovery comes from giving the +2 objective its own Transformer block, which
+separates it from the trunk; conditioning on $x_{t+1}$ adds a further small but
+consistent gain (24.74 vs 24.89, about five times the seed spread).
+
+\subsection{Ablation B: the +2 loss weight}
+Table~\ref{tab:weight} varies $w_2$ for the improved head (seed 0 for $w_2\neq0.5$).
+A smaller weight protects the main head: with $w_2=0.25$ main-head perplexity
+equals Base NTP (24.58) while +2 accuracy is still 24.5\%, far above Standard MTP.
+A larger weight raises +2 accuracy to 26.2\% but raises perplexity to 25.30. The
+weight is therefore a direct knob between the two goals.
+
+\begin{table}[t]
+\caption{Ablation B: +2 loss weight for Improved MTP (validation)}
+\label{tab:weight}
+\centering
+\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+$w_2$ & Main PPL $\downarrow$ & Main top-1 (\%) & Head-2 top-1 (\%)\\
+\midrule
+0.25$^\ast$ & \textbf{24.58} & \textbf{41.29} & 24.48\\
+0.5 (3 seeds) & 24.74 & 41.20 & 25.51\\
+1.0$^\ast$ & 25.30 & 40.96 & \textbf{26.25}\\
+\midrule
+Base NTP & 24.58 & 41.27 & --\\
+Standard MTP & 26.18 & 40.69 & 18.59\\
+\bottomrule
+\multicolumn{4}{@{}l}{\scriptsize $^\ast$single seed (0).}
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/head2_top1.png}
+\caption{Target metric: head-2 top-1 accuracy on validation. Hatched bars are
+single-seed runs (Ablation B); the others are means of three seeds.}
+\label{fig:h2}
+\end{figure}
+
+%======================================================================
+\section{Discussion}
+%======================================================================
+\textbf{Why the sequential head helps.} The parallel head must predict $x_{t+2}$
+while $x_{t+1}$ is still unknown, so its best output is a mixture over all likely
+continuations. Given $x_{t+1}$, the problem becomes another next-token prediction,
+which the shared embedding and output head already handle well. Ablation~A shows
+that the separate block alone does not give this gain.
+
+\textbf{Why the main head recovers.} With the parallel head, the hard +2 loss is
+applied directly on top of $h_t$, so its gradient pulls the shared representation
+away from the pretrained next-token solution during a short fine-tune. A separate
+Transformer block gives the +2 objective its own capacity, so less of that pressure
+reaches the trunk. The loss-weight ablation points the same way: the less weight
+on the +2 loss, the closer the main head stays to NTP.
+
+\textbf{What this does and does not show.} At 124M parameters and 1500 steps, no
+MTP variant beats NTP on main-head perplexity, which agrees with the size effect
+reported in~\cite{gloeckle2024}. The value of the improved head here is a much
+better +2 predictor at almost no extra cost over Standard MTP. Such a head is what
+self-drafting decoding needs~\cite{cai2024,stern2018}, but we did not measure
+decoding speed, and +2 accuracy under teacher forcing is an upper bound on what a
+drafting head achieves when $x_{t+1}$ is itself predicted.
+
+\textbf{Unsuccessful configurations and practical issues.} The parallel head is
+our own unsuccessful configuration: in Phase~1 it was the only MTP variant, and it
+lowered every main-head metric. We report it in full as the baseline. Ablation~B
+also shows that a larger +2 weight ($w_2=1.0$) brings back much of that damage
+(25.30 perplexity). On the practical side, the Colab session disconnected during
+the runs; because every run writes its results to cloud storage and the training
+script skips finished runs, the remaining runs were resumed in a new session
+without retraining anything. In one new session Colab assigned a CPU-only runtime;
+an explicit GPU check in the notebook stopped it before any training, so all
+reported runs used a T4.
+
+\textbf{Limitations.} (i) Small scale: one 124M model, about 2.4M training tokens
+and a short fine-tune, far from the settings of~\cite{gloeckle2024,deepseek2024}.
+(ii) Only $k=2$. (iii) Three seeds that share the same pretrained start, so the
+small standard deviations cover data order and head initialisation only.
+(iv) Ablation~B uses one seed. (v) The improved head has 8.27M extra parameters
+against 1.18M; Ablation~A controls for this on the target metric. (vi) Training
+times depend on the Colab host (Section~IV-C).
+
+%======================================================================
+\section{Conclusion}
+%======================================================================
+We compared Base NTP, Standard MTP and a sequential MTP head on GPT-2 small under
+one fixed budget. For RQ1, the sequential head is clearly more accurate on the +2
+token. For RQ2, the gain comes from conditioning on $x_{t+1}$, not from extra
+parameters. For RQ3, it costs little over Standard MTP, and the loss weight
+controls the trade-off with the main head. The sequential head, which conditions the +2 prediction on the
+embedding of $x_{t+1}$ and uses its own causal block, raises +2 top-1 accuracy from
+18.6\% to 25.5\% and recovers about 90\% of the main-head perplexity lost by Standard
+MTP, for about 3\% more training time. A parameter-matched control shows that the
++2 gain comes from the conditioning, while most of the main-head recovery comes from
+the separate block. Natural next steps are to measure self-drafting decoding speed
+with the improved head, to try $k>2$, and to repeat the study on a larger model.
+
+\section*{Code Availability and AI Assistance}
+Code, configs, unit tests, raw logs and per-run results:
+\url{https://github.com/aliasalemm2/mtp-project}. The data pipeline, MTP loss,
+model wrapper, sequential head, training and evaluation scripts and tests were
+written by the team with AI assistance (Claude, Anthropic); the GPT-2 model and
+tokenizer come from Hugging Face Transformers and the data from Hugging Face
+Datasets. Every team member reviewed the code and can explain it.
+Member contributions: [Member 1: ...; Member 2: ...; Member 3: ...; Member 4: ...].
+
+\begin{thebibliography}{9}
+\bibitem{gloeckle2024}
+F.~Gloeckle, B.~Youbi Idrissi, B.~Rozi\`ere, D.~Lopez-Paz, and G.~Synnaeve,
+``Better \& faster large language models via multi-token prediction,'' in
+\emph{Proc. 41st Int. Conf. Machine Learning (ICML)}, PMLR vol.~235,
+pp.~15706--15734, 2024.
+
+\bibitem{deepseek2024}
+DeepSeek-AI, ``DeepSeek-V3 technical report,'' arXiv:2412.19437, 2024.
+
+\bibitem{radford2019}
+A.~Radford, J.~Wu, R.~Child, D.~Luan, D.~Amodei, and I.~Sutskever, ``Language
+models are unsupervised multitask learners,'' OpenAI, Tech. Rep., 2019.
+
+\bibitem{merity2016}
+S.~Merity, C.~Xiong, J.~Bradbury, and R.~Socher, ``Pointer sentinel mixture
+models,'' arXiv:1609.07843, 2016.
+
+\bibitem{qi2020}
+W.~Qi, Y.~Yan, Y.~Gong, D.~Liu, N.~Duan, J.~Chen, R.~Zhang, and M.~Zhou,
+``ProphetNet: Predicting future n-gram for sequence-to-sequence pre-training,'' in
+\emph{Findings of EMNLP}, 2020.
+
+\bibitem{cai2024}
+T.~Cai, Y.~Li, Z.~Geng, H.~Peng, J.~D. Lee, D.~Chen, and T.~Dao, ``Medusa: Simple
+LLM inference acceleration framework with multiple decoding heads,'' in
+\emph{Proc. 41st ICML}, PMLR vol.~235, pp.~5209--5235, 2024.
+
+\bibitem{stern2018}
+M.~Stern, N.~Shazeer, and J.~Uszkoreit, ``Blockwise parallel decoding for deep
+autoregressive models,'' in \emph{Advances in Neural Information Processing
+Systems (NeurIPS)}, 2018.
+
+\bibitem{leviathan2023}
+Y.~Leviathan, M.~Kalman, and Y.~Matias, ``Fast inference from transformers via
+speculative decoding,'' in \emph{Proc. 40th ICML}, 2023.
+
+\bibitem{li2024eagle}
+Y.~Li, F.~Wei, C.~Zhang, and H.~Zhang, ``EAGLE: Speculative sampling requires
+rethinking feature uncertainty,'' in \emph{Proc. 41st ICML}, 2024.
+\end{thebibliography}
+
+\end{document}

@@ -24,8 +24,9 @@ Full tables (incl. test set and Ablation B loss weights): [`results/phase2/compa
 The seed-2 MTP runs and Ablation B ran in a second Colab session whose T4 was about 10% faster (about 860 s instead of about 960 s), so compare training times within a seed.
 
 ## Paper
-Phase 1 draft research paper: [`paper/Phase1_Draft_Paper.pdf`](paper/Phase1_Draft_Paper.pdf)
-(Word source: [`paper/Phase1_Draft_Paper.docx`](paper/Phase1_Draft_Paper.docx)).
+- **Final paper (Phase 2, IEEE format):** [`paper/Final_Paper.pdf`](paper/Final_Paper.pdf)
+- LaTeX source: [`paper/final/`](paper/final/) (also as [`paper/Final_Paper_source_overleaf.zip`](paper/Final_Paper_source_overleaf.zip) for Overleaf)
+- Phase 1 draft: [`paper/Phase1_Draft_Paper.pdf`](paper/Phase1_Draft_Paper.pdf)
 
 ## Repository layout
 ```
@@ -41,7 +42,7 @@ tests/test_mtp.py   unit tests: shifting, masking, weights, gradient flow, head-
                     parameter-matched control
 run.ipynb           Phase 1 Colab notebook
 phase2_runs.ipynb   Phase 2 Colab notebook: tests + all Phase 2 runs, resumable, saves to Drive
-paper/              draft paper (PDF + Word source)
+paper/              final paper (PDF + LaTeX source) and Phase 1 draft
 results/phase1/     config, training log and metrics for every Phase 1 run (seeds 0, 1, 2)
 results/phase2/     Phase 2 runs (14 runs) + comparison.md + figures/
 scripts/make_figures.py   builds the Phase 2 figures from the result files
