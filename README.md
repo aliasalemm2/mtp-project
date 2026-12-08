@@ -36,11 +36,14 @@ src/mtp.py          MTP model (parallel / sequential / sequential_nocond heads) 
 src/train.py        training script (same script and budget for every model)
 src/evaluate.py     one shared evaluation routine: head-1 loss / PPL / top-1 for every model,
                     plus per-head loss and top-1 (head2_top1 = Phase 2 target metric)
+src/specdec.py      BONUS: our greedy speculative decoding (draft DistilGPT2 + target GPT-2)
+src/bench_specdec.py BONUS: fair baseline vs speculative benchmark (latency, tok/s, speedup, memory, agreement)
 src/compare.py      builds comparison.md (per run, and mean ± std per model)
 tests/test_mtp.py   unit tests: shifting, masking, weights, gradient flow, head-1 independence,
                     and for the sequential head: no future leakage, uses x(t+1),
                     parameter-matched control
 run.ipynb           Phase 1 Colab notebook
+bonus_speculative.ipynb   BONUS: speculative decoding benchmark + live demo (not MTP)
 demo.ipynb          live demo: comparison table, loads the 3 trained models, live eval, generation, +2 predictions
 phase2_runs.ipynb   Phase 2 Colab notebook: tests + all Phase 2 runs, resumable, saves to Drive
 paper/              final paper (PDF + LaTeX source) and Phase 1 draft
@@ -77,6 +80,12 @@ because of their size.
   forcing), as in DeepSeek-V3; it never sees x(t+2) or later (checked by a unit test).
 - Its Transformer block is our own small causal block (not transformers' `GPT2Block`), so it
   does not depend on internals of a specific transformers version.
+
+## Bonus: speculative decoding (not MTP)
+A separate draft model (DistilGPT2) proposes k tokens and the target GPT-2 verifies them in one pass
+(Leviathan et al. 2023; Chen et al. 2023). Same target, GPU, 50 WikiText-2 test prompts, greedy decoding,
+128 new tokens, batch 1. `tests/test_specdec.py` proves the output equals greedy decoding.
+Run `bonus_speculative.ipynb` on a T4; results go to `results/bonus/`.
 
 ## Code provenance
 MTP idea from Gloeckle et al. 2024; sequential MTP module idea from DeepSeek-V3 (2024).
