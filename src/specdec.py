@@ -82,8 +82,9 @@ def speculative_generate(target, draft, input_ids, max_new_tokens, k=4):
         # 4) ROLL BACK the caches past the rejected drafts
         keep = seq.size(1) - 1
         for c in (tcache, dcache):
-            if c.get_seq_length() > keep:
-                c.crop(keep)
+            extra = c.get_seq_length() - keep
+            if extra > 0:
+                c.crop(-extra)   # negative = remove that many tokens (transformers 4.x and 5.x)
 
     stats["new_tokens"] = max_new_tokens
     stats["acceptance_rate"] = stats["accepted"] / max(stats["proposed"], 1)
