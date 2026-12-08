@@ -41,6 +41,7 @@ tests/test_mtp.py   unit tests: shifting, masking, weights, gradient flow, head-
                     and for the sequential head: no future leakage, uses x(t+1),
                     parameter-matched control
 run.ipynb           Phase 1 Colab notebook
+demo.ipynb          live demo: comparison table, loads the 3 trained models, live eval, generation, +2 predictions
 phase2_runs.ipynb   Phase 2 Colab notebook: tests + all Phase 2 runs, resumable, saves to Drive
 paper/              final paper (PDF + LaTeX source) and Phase 1 draft
 results/phase1/     config, training log and metrics for every Phase 1 run (seeds 0, 1, 2)
