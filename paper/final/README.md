@@ -13,5 +13,4 @@ Overleaf already includes the official `IEEEtran` class.
 close IEEE-style stand-in layout. For the version you submit, recompile `main.tex`
 with the official class on Overleaf.
 
-Before submitting, fill in the team names (author block) and member contributions
-(last section).
+Before submitting, fill in the member contributions (last section, before the references).
