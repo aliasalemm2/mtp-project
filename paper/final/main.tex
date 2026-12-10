@@ -51,7 +51,9 @@ NTP, for about 3\% more training time and 2.4\% more memory than standard MTP.
 A parameter-matched control without the token input stays at 18.6\%, which shows
 that the +2 gain comes from the conditioning and not from the extra 7M parameters.
 A loss-weight ablation shows a clear trade-off between +2 accuracy and main-head
-perplexity.
+perplexity. As a separate bonus, our own implementation of greedy speculative decoding
+with a DistilGPT2 draft model speeds up GPT-2 large generation by 1.76$\times$ on a T4
+with output identical to greedy decoding in float32.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -465,6 +467,83 @@ against 1.18M; Ablation~A controls for this on the target metric. (vi) Training
 times depend on the Colab host (Section~IV-C).
 
 %======================================================================
+\section{Bonus: Speculative Decoding}
+%======================================================================
+\textbf{Method.} Independently of MTP and of our heads, we implemented greedy
+speculative decoding~\cite{leviathan2023,chen2023}. A small draft model,
+DistilGPT2~\cite{sanh2019} (82M parameters, same tokenizer), proposes $k$ tokens
+one by one; the target GPT-2 scores all of them in one forward pass and keeps the
+longest prefix it agrees with, plus one token of its own. Both KV caches are rolled
+back past rejected drafts. With greedy decoding the output equals the target's own
+greedy output in exact arithmetic. The code (\texttt{src/specdec.py}) is our own;
+17 unit tests check that it returns exactly the greedy tokens for $k=1$ to $6$. The
+tests caught one bug during development: in transformers 5.x, cache cropping takes a
+negative number of tokens to remove.
+
+\textbf{Fair benchmark.} Same target model, same T4, same 50 prompts (the first 32
+tokens of the first 50 WikiText-2 test blocks), greedy decoding, exactly 128 new
+tokens, batch size 1, float16, with warm-up and CUDA synchronisation. The baseline is
+Hugging Face greedy \texttt{generate}; we also report our own plain greedy loop and
+Hugging Face's assisted generation with the same draft as references.
+
+\begin{table}[t]
+\caption{Bonus: speculative decoding on a T4 (128 new tokens, 50 prompts, fp16)}
+\label{tab:bonus}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Target GPT-2 & S (124M) & M (355M) & L (774M)\\
+\midrule
+Baseline latency (s) & 1.35 & 2.41 & 3.59\\
+Baseline tok/s & 94.8 & 53.2 & 35.6\\
+Ours $k{=}4$: latency (s) & 1.10 & 1.62 & 2.04\\
+Ours $k{=}4$: tok/s & 116.1 & 79.2 & 62.8\\
+\textbf{Speedup, $k{=}4$} & \textbf{1.22$\times$} & \textbf{1.49$\times$} & \textbf{1.76$\times$}\\
+Best $k$ & 4 & 4 & 4\\
+Acceptance rate & 0.70 & 0.58 & 0.58\\
+Tokens per target pass & 3.82 & 3.38 & 3.38\\
+Peak MB, base & 259 & 701 & 1514\\
+Peak MB, ours & 420 & 867 & 1675\\
+HF assisted speedup & 0.68$\times$ & 0.92$\times$ & 1.15$\times$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/bonus_speedup.png}
+\caption{Bonus: speedup over Hugging Face greedy decoding (T4, fp16) for our plain
+greedy loop, our speculative decoding with draft length $k=2,4,6$, and Hugging Face
+assisted generation.}
+\label{fig:bonus}
+\end{figure}
+
+\textbf{Results.} Table~\ref{tab:bonus} and Fig.~\ref{fig:bonus} show that the
+speedup grows with the size gap between target and draft: 1.22$\times$ for GPT-2
+small, 1.49$\times$ for medium and 1.76$\times$ for large, with $k=4$ best each time.
+Part of the small-model gain comes from our leaner decoding loop (1.13$\times$ without
+any draft). Each target pass produces 3.4 to 3.8 tokens instead of one. The draft costs
+161 to 166 MB of extra GPU memory.
+
+\textbf{Correctness.} In float32 (GPT-2, 20 prompts) our output matched greedy
+decoding exactly on every prompt (exact-match rate 1.00, 1.17$\times$ faster). In
+float16 some outputs differ after a near-tie (exact match 0.62 to 0.90): scoring
+several tokens in one pass rounds slightly differently from one token at a time, and
+one changed token changes all later ones. The same happens between the two plain
+greedy loops (0.98 on GPT-2 medium) and for Hugging Face assisted generation, so it
+is a float16 effect, not an error of the method. Model quality is otherwise unchanged,
+because the target model and its weights are the same.
+
+\textbf{Trade-offs.} The method helps most when the target is much larger than the
+draft and the GPU is idle between small batch-1 passes. It costs extra memory for the
+draft and its cache, gains little when the target is barely larger than the draft
+(GPT-2 small), and a longer draft ($k=6$) lowers the acceptance rate (0.47 on GPT-2
+large) and the speedup. Hugging Face's assisted generation, with its adaptive draft
+length, was slower in our batch-1 setting.
+
+%======================================================================
 \section{Conclusion}
 %======================================================================
 We compared Base NTP, Standard MTP and a sequential MTP head on GPT-2 small under
@@ -481,14 +560,15 @@ with the improved head, to try $k>2$, and to repeat the study on a larger model.
 
 \section*{Code Availability and AI Assistance}
 Code, configs, unit tests, raw logs and per-run results:
-\url{https://github.com/aliasalemm2/mtp-project}. The data pipeline, MTP loss,
+\url{https://github.com/aliasalemm2/mtp-project}. The bonus speculative decoder is in
+\texttt{src/specdec.py}, its benchmark in \texttt{src/bench\_specdec.py}. The data pipeline, MTP loss,
 model wrapper, sequential head, training and evaluation scripts and tests were
 written by the team with AI assistance (Claude, Anthropic); the GPT-2 model and
 tokenizer come from Hugging Face Transformers and the data from Hugging Face
 Datasets. Every team member reviewed the code and can explain it.
 Member contributions: [Member 1: ...; Member 2: ...; Member 3: ...; Member 4: ...].
 
-\begin{thebibliography}{9}
+\begin{thebibliography}{11}
 \bibitem{gloeckle2024}
 F.~Gloeckle, B.~Youbi Idrissi, B.~Rozi\`ere, D.~Lopez-Paz, and G.~Synnaeve,
 ``Better \& faster large language models via multi-token prediction,'' in
@@ -524,6 +604,15 @@ Systems (NeurIPS)}, 2018.
 \bibitem{leviathan2023}
 Y.~Leviathan, M.~Kalman, and Y.~Matias, ``Fast inference from transformers via
 speculative decoding,'' in \emph{Proc. 40th ICML}, 2023.
+
+\bibitem{chen2023}
+C.~Chen, S.~Borgeaud, G.~Irving, J.-B. Lespiau, L.~Sifre, and J.~Jumper,
+``Accelerating large language model decoding with speculative sampling,''
+arXiv:2302.01318, 2023.
+
+\bibitem{sanh2019}
+V.~Sanh, L.~Debut, J.~Chaumond, and T.~Wolf, ``DistilBERT, a distilled version of
+BERT: smaller, faster, cheaper and lighter,'' arXiv:1910.01108, 2019.
 
 \bibitem{li2024eagle}
 Y.~Li, F.~Wei, C.~Zhang, and H.~Zhang, ``EAGLE: Speculative sampling requires

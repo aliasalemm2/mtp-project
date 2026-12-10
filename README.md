@@ -85,7 +85,15 @@ because of their size.
 A separate draft model (DistilGPT2) proposes k tokens and the target GPT-2 verifies them in one pass
 (Leviathan et al. 2023; Chen et al. 2023). Same target, GPU, 50 WikiText-2 test prompts, greedy decoding,
 128 new tokens, batch 1. `tests/test_specdec.py` proves the output equals greedy decoding.
-Run `bonus_speculative.ipynb` on a T4; results go to `results/bonus/`.
+Results on a Colab T4 (fp16, 50 prompts, 128 new tokens), draft length k = 4:
+
+| Target | Baseline tok/s | Ours tok/s | Speedup | Acceptance | Peak MB base / ours |
+|---|---|---|---|---|---|
+| GPT-2 (124M) | 94.8 | 116.1 | 1.22x | 0.70 | 259 / 420 |
+| GPT-2 medium (355M) | 53.2 | 79.2 | 1.49x | 0.58 | 701 / 867 |
+| GPT-2 large (774M) | 35.6 | 62.8 | **1.76x** | 0.58 | 1514 / 1675 |
+
+In float32 the output equals greedy decoding on every prompt. Full table: `results/bonus/bonus_table.md`.
 
 ## Code provenance
 MTP idea from Gloeckle et al. 2024; sequential MTP module idea from DeepSeek-V3 (2024).
