@@ -1,0 +1,80 @@
+{
+  "config": {
+    "target": "gpt2",
+    "label": null,
+    "draft": "distilgpt2",
+    "dtype": "fp16",
+    "n_prompts": 50,
+    "prompt_len": 32,
+    "max_new": 128,
+    "gpu": "Tesla T4",
+    "params_M": {
+      "target": 124.4,
+      "draft": 81.9
+    },
+    "reference": "baseline_hf",
+    "note": "Values transcribed from the bench_specdec.py output printed in bonus_speculative.ipynb (Colab T4, 2026-12-10); the raw JSON could not be copied out because the browser connection to Colab kept dropping."
+  },
+  "results": {
+    "baseline_hf": {
+      "latency_s": 1.35,
+      "tokens_per_s": 94.8,
+      "ms_per_token": 10.546875,
+      "speedup": 1.0,
+      "peak_mem_MB": 259,
+      "exact_match": 1.0,
+      "token_agreement": 1.0
+    },
+    "baseline_ours": {
+      "latency_s": 1.199,
+      "tokens_per_s": 106.7,
+      "ms_per_token": 9.3671875,
+      "speedup": 1.13,
+      "peak_mem_MB": 258,
+      "exact_match": 1.0,
+      "token_agreement": 1.0
+    },
+    "spec_ours_k2": {
+      "latency_s": 1.115,
+      "tokens_per_s": 114.8,
+      "ms_per_token": 8.7109375,
+      "speedup": 1.21,
+      "peak_mem_MB": 420,
+      "exact_match": 0.68,
+      "token_agreement": 0.759,
+      "acceptance_rate": 0.81,
+      "tokens_per_target_call": 2.61
+    },
+    "spec_ours_k4": {
+      "latency_s": 1.103,
+      "tokens_per_s": 116.1,
+      "ms_per_token": 8.6171875,
+      "speedup": 1.22,
+      "peak_mem_MB": 420,
+      "exact_match": 0.68,
+      "token_agreement": 0.768,
+      "acceptance_rate": 0.7,
+      "tokens_per_target_call": 3.82
+    },
+    "spec_ours_k6": {
+      "latency_s": 1.166,
+      "tokens_per_s": 109.8,
+      "ms_per_token": 9.109375,
+      "speedup": 1.16,
+      "peak_mem_MB": 420,
+      "exact_match": 0.68,
+      "token_agreement": 0.77,
+      "acceptance_rate": 0.61,
+      "tokens_per_target_call": 4.78
+    },
+    "hf_assisted": {
+      "latency_s": 1.98,
+      "tokens_per_s": 64.6,
+      "ms_per_token": 15.46875,
+      "speedup": 0.68,
+      "peak_mem_MB": 449,
+      "exact_match": 0.74,
+      "token_agreement": 0.81
+    }
+  }
+}

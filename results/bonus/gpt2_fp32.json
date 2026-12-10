@@ -1,0 +1,58 @@
+{
+  "config": {
+    "target": "gpt2",
+    "label": null,
+    "draft": "distilgpt2",
+    "dtype": "fp32",
+    "n_prompts": 20,
+    "prompt_len": 32,
+    "max_new": 128,
+    "gpu": "Tesla T4",
+    "params_M": {
+      "target": 124.4,
+      "draft": 81.9
+    },
+    "reference": "baseline_hf",
+    "note": "Values transcribed from the bench_specdec.py output printed in bonus_speculative.ipynb (Colab T4, 2026-12-10); the raw JSON could not be copied out because the browser connection to Colab kept dropping."
+  },
+  "results": {
+    "baseline_hf": {
+      "latency_s": 1.296,
+      "tokens_per_s": 98.7,
+      "ms_per_token": 10.125,
+      "speedup": 1.0,
+      "peak_mem_MB": 497,
+      "exact_match": 1.0,
+      "token_agreement": 1.0
+    },
+    "baseline_ours": {
+      "latency_s": 1.16,
+      "tokens_per_s": 110.3,
+      "ms_per_token": 9.0625,
+      "speedup": 1.12,
+      "peak_mem_MB": 496,
+      "exact_match": 1.0,
+      "token_agreement": 1.0
+    },
+    "spec_ours_k4": {
+      "latency_s": 1.111,
+      "tokens_per_s": 115.2,
+      "ms_per_token": 8.6796875,
+      "speedup": 1.17,
+      "peak_mem_MB": 816,
+      "exact_match": 1.0,
+      "token_agreement": 1.0,
+      "acceptance_rate": 0.68,
+      "tokens_per_target_call": 3.74
+    },
+    "hf_assisted": {
+      "latency_s": 2.146,
+      "tokens_per_s": 59.7,
+      "ms_per_token": 16.765625,
+      "speedup": 0.6,
+      "peak_mem_MB": 842,
+      "exact_match": 1.0,
+      "token_agreement": 1.0
+    }
+  }
+}
